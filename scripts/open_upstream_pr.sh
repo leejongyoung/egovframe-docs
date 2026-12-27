@@ -44,6 +44,9 @@ DENYLIST=(
   "scripts/preview_fork.sh"
   "scripts/open_upstream_pr.sh"
   "scripts/close_resolved_issues.py"
+  "scripts/fork_github.py"
+  "scripts/monitor_upstream_prs.py"
+  "scripts/test_monitor_upstream_prs.py"
   ".specify"
   ".omp"
 )

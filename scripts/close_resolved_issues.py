@@ -19,27 +19,16 @@ issue on a partial fix.
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 
-FORK = "leejongyoung/egovframe-docs"
-UPSTREAM = "eGovFramework/egovframe-docs"
-PR_URL_RE = re.compile(rf"github\.com/{re.escape(UPSTREAM)}/pull/(\d+)")
+from fork_github import FORK, UPSTREAM, PR_URL_RE, gh_json, work_issues
+
 CHECKBOX_RE = re.compile(r"^- \[([ x])\]", re.MULTILINE)
 
 
-def gh_json(args: list[str]):
-    result = subprocess.run(["gh", *args], capture_output=True, text=True, check=True)
-    return json.loads(result.stdout)
-
-
 def main() -> None:
-    issues = gh_json(
-        ["issue", "list", "--repo", FORK, "--state", "open", "--json", "number,body"]
-    )
-
-    for issue in issues:
+    for issue in work_issues():
         number = issue["number"]
         body = issue["body"] or ""
 
