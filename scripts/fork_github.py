@@ -1,12 +1,13 @@
 """GitHub access shared by the fork's scheduled issue jobs."""
 
 import json
+import os
 import re
 import subprocess
 
-FORK = 'leejongyoung/egovframe-docs'
-UPSTREAM = 'eGovFramework/egovframe-docs'
-MONITOR_ISSUE = 51
+FORK = os.environ.get('GITHUB_REPOSITORY', 'leejongyoung/egovframe-docs')
+UPSTREAM = os.environ.get('UPSTREAM_REPOSITORY', 'eGovFramework/egovframe-docs')
+MONITOR_ISSUE = int(os.environ.get('MONITOR_ISSUE', '51'))
 PR_URL_RE = re.compile(rf'github\.com/{re.escape(UPSTREAM)}/pull/(\d+)')
 
 

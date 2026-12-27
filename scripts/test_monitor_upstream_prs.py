@@ -1,6 +1,9 @@
 import unittest
 
-from monitor_upstream_prs import END, OWNER, START, URL, actions, invalid_heads, report, updated_body
+from unittest.mock import patch
+
+from monitor_upstream_prs import (END, OWNER, START, URL, action_results, actions, invalid_heads,
+                                  publish, report, split_report, updated_body)
 
 
 class MonitorTest(unittest.TestCase):
@@ -56,6 +59,49 @@ class MonitorTest(unittest.TestCase):
         self.assertIn('열린 PR 0건', summary)
         self.assertIn('미병합 종료 · [7]', summary)
         self.assertIn('병합 · [8]', summary)
+
+    def test_large_queue_indexes_runs_on_following_pages(self):
+        opened = [self.pr] + [dict(self.pr, number=i, head=dict(self.pr['head'], sha=str(i)))
+                              for i in range(100, 200)]
+        with patch('monitor_upstream_prs.gh_json', side_effect=[
+                {'total_count': 101, 'workflow_runs': []}, {'workflow_runs': [self.run_info]}]):
+            results = action_results(opened)
+        self.assertIn('startup_failure', results[12])
+        self.assertEqual('기록 없음', results[120])
+
+    def test_overflow_pages_preserve_rows_manual_comments_and_repeat_updates(self):
+        opened = [dict(self.pr, number=i, title='제목' * 90) for i in range(1, 161)]
+        summary = report(opened, [], [], {pr['number']: '기록 없음' for pr in opened})
+        first, rest = split_report(summary)
+        self.assertTrue(rest)
+        for part in [first, *rest]:
+            self.assertLess(len(part.encode()), 65536)
+        self.assertEqual(160, (first + ''.join(rest)).count('/pull/'))
+        issue = {'body': f'메모\n{START}\n{END}', 'state': 'open'}
+        comments = [{'body': '<!-- upstream-pr-monitor:page:2 -->\n직접 기록', 'user': {'login': OWNER}}]
+
+        def save(path, method, body):
+            if method == 'POST':
+                comment = dict(id=len(comments), html_url='url', user={'login': 'github-actions[bot]'}, body=body)
+                comments.append(comment)
+                return comment
+            if '/comments/' in path:
+                comments[int(path.split('/')[-1])]['body'] = body
+            else:
+                issue['body'] = body
+
+        with patch('monitor_upstream_prs.gh_json', return_value=issue), \
+                patch('monitor_upstream_prs.pages', return_value=[comments]), \
+                patch('monitor_upstream_prs.write_body', side_effect=save) as write:
+            publish(summary)
+            self.assertIn('[2쪽]', issue['body'])
+            write.reset_mock()
+            publish(summary)
+            write.assert_not_called()
+            publish(report([], [], [], {}))
+            self.assertNotIn('[2쪽]', issue['body'])
+            self.assertIn('직접 기록', comments[0]['body'])
+            self.assertNotIn('/pull/', comments[1]['body'])
 
     def test_damaged_or_closed_board_is_not_overwritten(self):
         for body in ['메모만', END + START, START + START + END]:

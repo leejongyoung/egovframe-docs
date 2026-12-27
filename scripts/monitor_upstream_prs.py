@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 
@@ -46,6 +47,38 @@ def actions(pr, runs):
     return '<br>'.join(links) or '기록 없음'
 
 
+def action_results(opened):
+    if not opened:
+        return {}
+    heads = {pr['head']['sha'] for pr in opened}
+    runs = defaultdict(list)
+
+    def collect(batch):
+        for run in batch:
+            if run['head_sha'] in heads and run['event'] in ('pull_request', 'pull_request_target'):
+                runs[run['head_sha']].append(run)
+
+    # A GITHUB_TOKEN has 1,000 REST requests/hour per repository. For large
+    # queues, scan the run index once instead of spending one request per PR.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        if len(heads) > 100:
+            def fetch(page):
+                return gh_json(['api', f'{API}/actions/runs?per_page=100&page={page}'])
+
+            first = fetch(1)
+            collect(first['workflow_runs'])
+            for page in pool.map(fetch, range(2, (first['total_count'] + 99) // 100 + 1)):
+                collect(page['workflow_runs'])
+        else:
+            def by_sha(sha):
+                return pages(f'{API}/actions/runs?head_sha={sha}&per_page=100')
+
+            for batches in pool.map(by_sha, heads):
+                for batch in batches:
+                    collect(batch['workflow_runs'])
+    return {pr['number']: actions(pr, runs[pr['head']['sha']]) for pr in opened}
+
+
 def report(opened, closed, issues, results):
     references = defaultdict(set)
     for issue in issues:
@@ -80,15 +113,66 @@ def updated_body(issue, summary):
     return body.partition(START)[0] + START + '\n' + summary + '\n' + END + body.partition(END)[2]
 
 
+def split_report(summary, limit=52000):
+    """Keep whole rows together and repeat table headings on overflow pages."""
+    table, footer = summary.split('\n\n기록 없음은', 1)
+    title, _, headings, rule, *rows = table.splitlines()
+    header = f'{headings}\n{rule}\n'
+    parts = []
+    length = limit
+    for row in rows:
+        size = len(row.encode()) + 1
+        if length + size > limit:
+            parts.append([])
+            length = len(header.encode())
+        parts[-1].append(row)
+        length += size
+    tables = [header + '\n'.join(part) for part in parts]
+    first = tables.pop(0) if tables else header.rstrip()
+    return f'{title}\n\n{first}\n\n기록 없음은{footer}', tables
+
+
+def write_body(path, method, body):
+    raw = subprocess.check_output(['gh', 'api', path, '-X', method, '--input', '-'],
+                                  input=json.dumps({'body': body}), text=True)
+    return json.loads(raw)
+
+
 def publish(summary):
     issue = gh_json(['api', BOARD])
-    updated = updated_body(issue, summary)
-    if updated == issue['body']:
-        print(f'#{MONITOR_ISSUE}: unchanged')
-        return
-    subprocess.run(['gh', 'api', BOARD, '-X', 'PATCH', '--input', '-', '--silent'],
-                   input=json.dumps({'body': updated}), text=True, check=True)
-    print(f'#{MONITOR_ISSUE}: updated')
+    updated_body(issue, '')  # Validate before writing any overflow comments.
+    main, tables = split_report(summary)
+    changed = False
+    marker = '<!-- upstream-pr-monitor:page:'
+    if tables or marker in issue['body']:
+        comments = {c['body'].splitlines()[0]: c
+                    for page in pages(f'{BOARD}/comments?per_page=100') for c in page
+                    if c['user']['login'] == 'github-actions[bot]' and c['body'].startswith(marker)}
+        links = []
+        for number, table in enumerate(tables, 2):
+            tag = f'{marker}{number} -->'
+            body = f'{tag}\n### 열린 PR · {number}쪽\n\n{table}'
+            comment = comments.pop(tag, None)
+            if not comment:
+                comment = write_body(f'{BOARD}/comments', 'POST', body)
+                changed = True
+            elif comment['body'] != body:
+                write_body(f"repos/{FORK}/issues/comments/{comment['id']}", 'PATCH', body)
+                changed = True
+            links.append(f"[{number}쪽]({comment['html_url']})")
+        for tag, comment in comments.items():
+            retired = f'{tag}\n목록이 줄어 현재 사용하지 않는 페이지입니다.'
+            if comment['body'] != retired:
+                write_body(f"repos/{FORK}/issues/comments/{comment['id']}", 'PATCH', retired)
+                changed = True
+        if links:
+            nav = f"{marker}index -->\n열린 PR 이어보기: " + ' · '.join(links)
+            main = main.replace('\n\n', f'\n\n{nav}\n\n', 1)
+    updated = updated_body(issue, main)
+    if updated != issue['body']:
+        write_body(BOARD, 'PATCH', updated)
+        changed = True
+    print(f'#{MONITOR_ISSUE}: {"updated" if changed else "unchanged"}')
 
 
 def invalid_heads(opened):
@@ -99,17 +183,15 @@ def invalid_heads(opened):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--publish', action='store_true')
+    parser.add_argument('--monitor-only', action='store_true',
+                        help='do not enforce the disposable branch policy on this fork')
     args = parser.parse_args()
     opened = [pr for page in pages(f'{API}/pulls?state=open&per_page=100') for pr in page]
-    bad = invalid_heads(opened)
+    bad = [] if args.monitor_only else invalid_heads(opened)
     if bad:
         print('::error::일회용 upstream-submit/* 브랜치가 아닌 내 PR:', bad)
     closed = gh_json(['api', f'{API}/pulls?state=closed&sort=updated&direction=desc&per_page=10'])
-    results = {}
-    for pr in opened:
-        path = f"{API}/actions/runs?head_sha={pr['head']['sha']}&per_page=100"
-        runs = (run for page in pages(path) for run in page['workflow_runs'])
-        results[pr['number']] = actions(pr, runs)
+    results = action_results(opened)
     summary = report(opened, closed, work_issues(), results)
     if args.publish:
         publish(summary)
