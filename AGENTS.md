@@ -107,13 +107,16 @@ using for development, stop pushing to that branch; do further work
 through a fresh topic branch and a new `open_upstream_pr.sh` snapshot
 instead.
 
-**`.github/workflows/check-upstream-pr-hygiene.yml` is the backstop.** Its
-daily schedule (and manual dispatch) lists open upstream PRs authored by
-`leejongyoung` and fails if any head branch does not start with
-`upstream-submit/`. It runs from default branch `work` so it catches topic
-branches that lack the workflow file. A failed run stays a meaningful alert
-until the unsafe PR is closed or resubmitted; do not silence it merely to
-make Actions green. GitHub's failure notification alerts the fork owner.
+**Monitor upstream PRs in [fork issue #51](https://github.com/leejongyoung/egovframe-docs/issues/51).**
+The daily `check-upstream-pr-hygiene.yml` run (00:45 KST) and manual dispatch
+on `work` collect all open PRs, including other authors' contributions, and
+the ten most recently updated closed or merged PRs. The Actions column
+includes startup failures without jobs. No run is not a passing check.
+Link upstream PRs by full URL in the relevant fork issue body so the monitor
+can link back. Keep the monitor open and manual notes outside the markers.
+Run `python3 scripts/monitor_upstream_prs.py` to preview without writing.
+Only `leejongyoung`'s open PRs must use `upstream-submit/*`; violations
+still fail the job after the report is published.
 
 ## Upstream rules you must not break
 

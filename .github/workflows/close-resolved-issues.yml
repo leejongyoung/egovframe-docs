@@ -10,13 +10,15 @@ jobs:
     if: github.repository == 'leejongyoung/egovframe-docs'
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       issues: write
     steps:
       - name: Check out close_resolved_issues.py
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             scripts/close_resolved_issues.py
+            scripts/fork_github.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
