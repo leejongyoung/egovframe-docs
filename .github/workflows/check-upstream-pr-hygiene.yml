@@ -22,9 +22,10 @@ jobs:
           sparse-checkout: |
             scripts/fork_github.py
             scripts/monitor_upstream_prs.py
+            scripts/submission_policy.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Update fork PR monitor and flag non-disposable submission branches
+      - name: Update fork PR monitor and audit submission heads and files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/monitor_upstream_prs.py --publish

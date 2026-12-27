@@ -19,6 +19,8 @@ END = '<!-- upstream-pr-monitor:end -->'
 def cell(value):
     # Titles and branch names come from other contributors. Keep them literal.
     text = ' '.join(value.split()).replace('`', 'ˋ').replace('|', '｜').replace('<', '＜')
+    # The Actions runner also recognizes legacy ##[commands] mid-line.
+    text = text.replace('##[', '##［').replace('::', '：：')
     return f'`{text}`'
 
 
@@ -79,13 +81,78 @@ def action_results(opened):
     return {pr['number']: actions(pr, runs[pr['head']['sha']]) for pr in opened}
 
 
-def report(opened, closed, issues, results):
+def own_pr(pr):
+    return pr['user']['login'].casefold() == OWNER.casefold()
+
+
+def literal(value):
+    # Preserve whitespace and distinguish literal punctuation from lookalikes.
+    text = repr(value).replace('`', r'\x60').replace('|', r'\x7c').replace('<', r'\x3c')
+    return '`' + text.replace('##[', r'##\x5b').replace('::', r'\x3a\x3a') + '`'
+
+
+def audit(opened):
+    # Monitor-only forks do not need to install the submission tools.
+    from submission_policy import excluded, submission_branch
+
+    violations = {}
+    for pr in opened:
+        if not own_pr(pr):
+            continue
+        n = pr['number']
+        head = pr['head']
+        problems = []
+        repo = (head['repo'] or {}).get('full_name', '')
+        if repo.casefold() != FORK.casefold():
+            problems.append(f'Head 저장소 불일치: {literal(repo)} (예상: {cell(FORK)})')
+        if not submission_branch(head['ref']):
+            problems.append(f'upstream-submit 브랜치 아님: {literal(head["ref"])}')
+
+        endpoint = f'{API}/pulls/{n}'
+        forbidden = set()
+        try:
+            names = set()
+            for page in pages(f'{endpoint}/files?per_page=100'):
+                for change in page:
+                    names.add(change['filename'])
+                    if change.get('status') == 'renamed' and not change.get('previous_filename'):
+                        problems.append('이름 변경 전 경로 확인 불가')
+                    for path in (change['filename'], change.get('previous_filename')):
+                        if path and excluded(path, FORK):
+                            forbidden.add(path)
+            # The list endpoint stops at 3,000 files. Check the PR detail
+            # after pagination so a push during the scan also fails closed.
+            detail = gh_json(['api', endpoint])
+            if detail['head']['sha'] != head['sha']:
+                problems.append('검사 중 Head 변경')
+            expected = detail['changed_files']
+            if len(names) != expected or expected > 3000:
+                problems.append(f'변경 파일 목록 불완전: {len(names)}/{expected}')
+        except (subprocess.CalledProcessError, json.JSONDecodeError):
+            problems.append('GitHub 변경 파일 조회 실패')
+        problems.extend(f'제외 경로: {literal(path)}' for path in sorted(forbidden))
+        if problems:
+            violations[n] = problems
+    return violations
+
+
+def audit_cell(problems):
+    # Bound a single row even when thousands of paths violate the policy.
+    # Full details are always available in the job log.
+    shown = [s if len(s) <= 300 else s[:300] + '…`' for s in problems[:5]]
+    if shown != problems:
+        shown.append(f'총 {len(problems)}건 · 전체 내용은 실행 로그 참조')
+    return '<br>**제출 정책 위반**<br>' + '<br>'.join(shown)
+
+
+def report(opened, closed, issues, results, violations=None):
     references = defaultdict(set)
     for issue in issues:
         for number in PR_URL_RE.findall(issue['body'] or ''):
             references[int(number)].add(issue['number'])
 
-    lines = [f'### 열린 PR {len(opened)}건', '',
+    warning = f' · 제출 정책 위반 PR {len(violations)}건' if violations else ''
+    lines = [f'### 열린 PR {len(opened)}건{warning}', '',
              'PR | 작성자 | 대상 | Head | 현재 커밋의 PR Actions | 포크 이슈 본문 언급',
              '--- | --- | --- | --- | --- | ---']
     for pr in opened:
@@ -93,9 +160,10 @@ def report(opened, closed, issues, results):
         author = pr['user']['login']
         draft = '초안 · ' if pr['draft'] else ''
         refs = ', '.join(f'#{i}' for i in sorted(references[n])) or '—'
+        alert = audit_cell(violations[n]) if violations and n in violations else ''
         lines.append(f"[{n}]({URL}/pull/{n}) {draft}{cell(pr['title'])} | "
-                     f"{'**내 PR**' if author == OWNER else cell(author)} | {cell(pr['base']['ref'])} | "
-                     f"`{pr['head']['sha'][:7]}` | {results[n]} | {refs}")
+                     f"{'**내 PR**' if own_pr(pr) else cell(author)} | {cell(pr['base']['ref'])} | "
+                     f"`{pr['head']['sha'][:7]}`{alert} | {results[n]} | {refs}")
 
     lines += ['', '기록 없음은 성공을 의미하지 않습니다. 실행 링크에서 세부 결과를 확인하세요.', '',
               '### 최근 갱신된 종료 PR (최대 10건)', '']
@@ -175,24 +243,20 @@ def publish(summary):
     print(f'#{MONITOR_ISSUE}: {"updated" if changed else "unchanged"}')
 
 
-def invalid_heads(opened):
-    return [pr['number'] for pr in opened if pr['user']['login'] == OWNER
-            and not pr['head']['ref'].startswith('upstream-submit/')]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--publish', action='store_true')
     parser.add_argument('--monitor-only', action='store_true',
-                        help='do not enforce the disposable branch policy on this fork')
+                        help='skip submission branch and changed-file checks on this fork')
     args = parser.parse_args()
     opened = [pr for page in pages(f'{API}/pulls?state=open&per_page=100') for pr in page]
-    bad = [] if args.monitor_only else invalid_heads(opened)
-    if bad:
-        print('::error::일회용 upstream-submit/* 브랜치가 아닌 내 PR:', bad)
+    bad = {} if args.monitor_only else audit(opened)
+    for number, problems in bad.items():
+        for problem in problems:
+            print(f'PR {number} 제출 정책 위반: {problem}')
     closed = gh_json(['api', f'{API}/pulls?state=closed&sort=updated&direction=desc&per_page=10'])
     results = action_results(opened)
-    summary = report(opened, closed, work_issues(), results)
+    summary = report(opened, closed, work_issues(), results, bad)
     if args.publish:
         publish(summary)
     else:

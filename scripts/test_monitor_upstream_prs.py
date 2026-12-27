@@ -1,15 +1,19 @@
+from contextlib import redirect_stdout
+from io import StringIO
+import subprocess
 import unittest
 
 from unittest.mock import patch
 
-from monitor_upstream_prs import (END, OWNER, START, URL, action_results, actions, invalid_heads,
-                                  publish, report, split_report, updated_body)
+from monitor_upstream_prs import (API, END, FORK, OWNER, START, URL, action_results, actions,
+                                  audit, main, publish, report, split_report, updated_body)
 
 
 class MonitorTest(unittest.TestCase):
     def setUp(self):
         self.pr = dict(number=12, user={'login': OWNER}, base={'ref': 'main'}, draft=False,
-                       head={'sha': 'abcdef123', 'repo': {'id': 2}, 'ref': 'upstream-submit/123'},
+                       head={'sha': 'abcdef123', 'repo': {'id': 2, 'full_name': FORK},
+                             'ref': 'upstream-submit/123'},
                        title='제목 | `표`\n<!-- upstream-pr-monitor:end -->')
         self.run_info = dict(id=3, head_sha='abcdef123', head_repository={'id': 2},
                              head_branch='upstream-submit/123', event='pull_request_target',
@@ -34,10 +38,73 @@ class MonitorTest(unittest.TestCase):
         self.assertIn('success', result)
         self.assertIn('in_progress', result)
 
-    def test_only_own_branch_is_subject_to_hygiene(self):
-        bad = dict(self.pr, number=13, head={'ref': 'work'})
-        other = dict(bad, number=14, user={'login': 'contributor'})
-        self.assertEqual([13], invalid_heads([self.pr, bad, other]))
+    def test_only_own_prs_require_submission_branch_and_fork(self):
+        other = dict(self.pr, number=14, user={'login': 'contributor'}, head={'ref': 'work'})
+        for branch, repo, valid in [
+                ('upstream-submit', FORK.upper(), True), ('upstream-submit-123', FORK, True),
+                ('upstream-submit/123', FORK, True), ('upstream-submit123', FORK, False),
+                ('work', FORK, False), ('fix/topic', FORK, False),
+                ('upstream-submit/123', 'other/repo', False), ('upstream-submit', None, False)]:
+            head = dict(self.pr['head'], ref=branch, repo={'full_name': repo} if repo else None)
+            pr = dict(self.pr, head=head, user={'login': OWNER.upper()})
+            with self.subTest(branch=branch, repo=repo), \
+                    patch('monitor_upstream_prs.pages', return_value=[[{'filename': 'doc.md'}]]) as files, \
+                    patch('monitor_upstream_prs.gh_json', return_value=dict(pr, changed_files=1)):
+                problems = audit([pr, other])
+                self.assertEqual([] if valid else [12], list(problems))
+                files.assert_called_once_with(f'{API}/pulls/12/files?per_page=100')
+
+    def test_renamed_and_new_forbidden_paths_reach_board_and_log_before_failure(self):
+        path = '.omp/`|\\n\n::error::##[error]' + END
+        changes = [[dict(filename='doc.md', previous_filename='AGENTS.md', status='renamed')],
+                   [dict(filename=path), dict(filename='.github/workflows/check-upstream-pr-hygiene.yml')]]
+        log = StringIO()
+        with patch('sys.argv', ['monitor', '--publish']), redirect_stdout(log), \
+                patch('monitor_upstream_prs.pages', side_effect=[[[self.pr]], changes]), \
+                patch('monitor_upstream_prs.gh_json', side_effect=[dict(self.pr, changed_files=3), []]), \
+                patch('monitor_upstream_prs.action_results', return_value={12: '기록 없음'}), \
+                patch('monitor_upstream_prs.work_issues', return_value=[]), \
+                patch('monitor_upstream_prs.publish') as publish_board, self.assertRaises(SystemExit) as error:
+            main()
+        self.assertEqual(1, error.exception.code)
+        for text in [publish_board.call_args.args[0], log.getvalue()]:
+            self.assertIn('AGENTS.md', text)
+            self.assertIn('check-upstream-pr-hygiene.yml', text)
+            self.assertIn('.omp/', text)
+            self.assertNotIn('::error::', text)
+            self.assertNotIn('##[', text)
+            self.assertNotIn(END, text)
+        self.assertEqual(3, len(log.getvalue().splitlines()))
+
+    def test_incomplete_or_changing_diff_cannot_pass(self):
+        for count, sha in [(3001, 'abcdef123'), (2, 'abcdef123'), (1, 'new')]:
+            detail = dict(changed_files=count, head={'sha': sha})
+            with self.subTest(detail=detail), \
+                    patch('monitor_upstream_prs.pages', return_value=[[dict(filename='doc.md')]]), \
+                    patch('monitor_upstream_prs.gh_json', return_value=detail):
+                self.assertIn(12, audit([self.pr]))
+        with patch('monitor_upstream_prs.pages', side_effect=subprocess.CalledProcessError(1, 'gh')):
+            self.assertIn(12, audit([self.pr]))
+
+    def test_monitor_only_skips_audit_but_still_publishes(self):
+        pr = dict(self.pr, head=dict(self.pr['head'], ref='work'))
+        with patch('sys.argv', ['monitor', '--publish', '--monitor-only']), \
+                patch('monitor_upstream_prs.pages', side_effect=[[[pr]]]), \
+                patch('monitor_upstream_prs.gh_json', side_effect=[[]]), \
+                patch('monitor_upstream_prs.action_results', return_value={12: '기록 없음'}), \
+                patch('monitor_upstream_prs.work_issues', return_value=[]), \
+                patch('monitor_upstream_prs.publish') as publish_board:
+            main()
+        self.assertIn('/pull/12', publish_board.call_args.args[0])
+
+    def test_many_forbidden_paths_do_not_overflow_a_single_row(self):
+        paths = [dict(filename=f'.omp/{i}' + '나' * 500) for i in range(100)]
+        with patch('monitor_upstream_prs.pages', return_value=[paths]), \
+                patch('monitor_upstream_prs.gh_json', return_value=dict(self.pr, changed_files=100)):
+            problems = audit([self.pr])
+        summary = report([self.pr], [], [], {12: '기록 없음'}, problems)
+        self.assertIn('총 100건', summary)
+        self.assertLess(len(summary.encode()), 52000)
 
     def test_manual_notes_survive_repeat_refresh_and_title_cannot_end_section(self):
         issue = {'state': 'open', 'body': f'수동 메모\n{START}\n{END}\n추적'}

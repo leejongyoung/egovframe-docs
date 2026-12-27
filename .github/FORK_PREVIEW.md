@@ -23,6 +23,6 @@ For an immediate local preview, install Hugo 0.172.4 (standard) and run:
 This renders the current checkout, including uncommitted document changes,
 at <http://127.0.0.1:8888/>, using the Hugo layout from `origin/hugo-project`.
 
-When `work` is ready for `eGovFramework/egovframe-docs`, run
-`scripts/open_upstream_pr.sh work main` — see `AGENTS.md` for what it does
-and the full fork-only-file denylist.
+Preview the selected merged fork PRs before publishing, for example
+`scripts/open_upstream_pr.sh work main --pr 48 --issue 45 --title "Fix diagram labels"`.
+See `AGENTS.md` for the two tracks and the explicit publish step.
