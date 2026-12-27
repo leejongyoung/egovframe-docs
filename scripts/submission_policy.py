@@ -17,6 +17,9 @@ FORK_PATHS = frozenset({
     'scripts/submission_policy.py', 'scripts/test_submission_policy.py',
     'scripts/monitor_upstream_prs.py', 'scripts/test_monitor_upstream_prs.py',
     'scripts/fork_github.py', 'scripts/close_resolved_issues.py',
+    'scripts/branch_lifecycle.py', 'scripts/test_branch_lifecycle.py',
+    'scripts/mirror_sync.py', 'scripts/test_mirror_sync.py',
+    'scripts/branch_cleanup.py', 'scripts/test_branch_cleanup.py',
     'scripts/tests/test_close_resolved_issues.py', 'scripts/check_source_encoding.py',
     'scripts/prepare_fork_site.py', 'scripts/preview_fork.sh',
 })

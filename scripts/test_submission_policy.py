@@ -15,6 +15,9 @@ class PolicyTest(unittest.TestCase):
         for path in ('.github/workflows/fork-ci.yml', '.github/workflows/upstream-pr-monitor.yml',
                      '.github/workflows/fork-review.yaml', '.github/workflows/sync-upstream-main.yml',
                      'scripts/submission_policy.py', 'scripts/open_upstream_pr.sh',
+                     'scripts/branch_lifecycle.py', 'scripts/test_branch_lifecycle.py',
+                     'scripts/mirror_sync.py', 'scripts/test_mirror_sync.py',
+                     'scripts/branch_cleanup.py', 'scripts/test_branch_cleanup.py',
                      '.github/copilot-instructions.md', '.specify/scripts/build.sh',
                      '.omp/commands/test.md', 'module/AGENTS.md', 'client/.cursor/rules/test.mdc'):
             self.assertTrue(excluded(path), path)

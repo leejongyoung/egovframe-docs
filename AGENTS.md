@@ -37,10 +37,12 @@ repository's **default branch**. The default branch was moved to `work` for
 exactly this reason — it lets `main` and `hugo-project` stay untouched
 mirrors while the daily sync automation (`.github/workflows/sync-upstream-mirrors.yml`,
 cron `0 15 * * *` UTC + manual `workflow_dispatch`) lives on `work` and
-fast-forwards both mirrors from upstream. The merge is `--ff-only`: if either
-mirror ever diverges (e.g. someone commits to it directly), the sync job
-fails loudly instead of silently force-pushing. **Never commit directly to
-`main` or `hugo-project`.**
+fast-forwards both mirrors and numeric `x.y.x` release lines from upstream.
+It proposes integration updates as fork PRs, never automatic merges. Divergence
+and conflicts are reported in the fork tracking issue. The job retires only
+merged topic and ended submission heads whose exact commits remain recoverable
+from PR refs. Open contributions and legacy archives stay intact.
+**Never commit directly to `main` or `hugo-project`.**
 
 ## The fork-first PR workflow
 
