@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
 if ! command -v hugo >/dev/null 2>&1; then
-  printf 'Hugo 0.139.0 is required for the local preview.\n' >&2
+  printf 'Install Hugo 0.172.4 to match the fork preview build.\n' >&2
   exit 1
 fi
 if ! git -C "$repo_root" rev-parse --verify origin/hugo-project >/dev/null 2>&1; then

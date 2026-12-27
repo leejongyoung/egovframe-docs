@@ -9,7 +9,7 @@ As of 2026-10-05, upstream PRs #1150 and #1151 are closed and their
 consolidated replacements are open: [#1152](https://github.com/eGovFramework/egovframe-docs/pull/1152)
 targets `main` and [#1153](https://github.com/eGovFramework/egovframe-docs/pull/1153)
 targets `hugo-project`. Merge #1152 first: #1153's locale templates require
-Hugo 0.167.0. PR state can change; check GitHub before relying on this note.
+a newer Hugo than 0.139.0. PR state can change; check GitHub before relying on this note.
 
 This file is fork-only tooling: it must never be sent upstream (see
 "Submitting to upstream" below). If you are reading this while checked out on
@@ -146,7 +146,7 @@ make Actions green. GitHub's failure notification alerts the fork owner.
 
 Renders the current checkout (including uncommitted changes) at
 `http://127.0.0.1:8888/`, using the Hugo layout from `origin/hugo-project`
-and the pinned Hugo **0.167.0** (extended) binary — match this version
+and the pinned Hugo **0.172.4** (standard) binary — match this version
 exactly when testing locally; a different Hugo version is not a valid test
 of what CI will do. `scripts/prepare_fork_site.py` is what rewrites
 `hugo.toml`'s baseURL/repo links from the upstream site to
@@ -166,8 +166,8 @@ output page by page against a baseline — do that for changes to the site:
 ```sh
 # Linux/CI-matching binary: download the exact pinned version, don't use
 # whatever `hugo` happens to be on PATH.
-gh release download v0.167.0 --repo gohugoio/hugo \
-  --pattern "hugo_extended_0.167.0_Linux-64bit.tar.gz"
+gh release download v0.172.4 --repo gohugoio/hugo \
+  --pattern "hugo_0.172.4_linux-amd64.tar.gz"
 
 # macOS: Homebrew's formula tracks the latest version; only trust its build
 # when `hugo version` confirms the exact pinned version.
@@ -190,7 +190,7 @@ Two PRs touching different branches can't git-conflict, but one can still
 specific tool/Hugo/library version being live yet — not just whether it
 clashes with another open PR's files. This bit us for real: switching
 `hugo-project` to `.Language.Locale`/`.Language.Direction` (for issue #11)
-builds fine under Hugo 0.167.0 but is a **hard build failure** under the
+builds fine under Hugo 0.172.4 but is a **hard build failure** under the
 0.139.0 still pinned upstream (`can't evaluate field Locale in type
 *langs.Language`). Main-track PR #1152 must merge before theme-track PR
 #1153. The two PRs can be open concurrently; PR creation, draft/ready state,
@@ -221,16 +221,15 @@ When in doubt, build with *both* the old and new pinned versions.
   re-verify browser rendering as PR #1151 did (Playwright + real Chrome
   against every diagram type used in `main`'s content). Hugo builds alone
   cannot validate client-side diagram rendering.
-- **The Hugo version pin was bumped `0.139.0` → `0.167.0`** (fork issue
+- **Keep Hugo at `0.172.4` until the theme migration lands** (fork issue
   [#6](https://github.com/leejongyoung/egovframe-docs/issues/6), current
   upstream PR [#1152](https://github.com/eGovFramework/egovframe-docs/pull/1152)). Don't
   bump it again casually; it needs the same before/after full-site-diff
-  verification described above. 0.167.0 also surfaces three new deprecation
-  warnings that only matter for `hugo-project` (its `hugo.toml`'s
-  `languageCode` key, and `.Language.LanguageCode`/`.Language.LanguageDirection`
-  in templates, plus an "unrecognized render hook template" warning for an
-  already-dead template) — tracked separately as a `hugo-project`/
-  `work-hugo-project` fix, not a content-track one.
+  verification described above. Hugo 0.173 treats the old language APIs
+  as errors. On the current `hugo-project`, 0.172.4 warns about `languageCode`,
+  `.Language.LanguageCode`, `.Language.LanguageDirection` and an unrecognized
+  render hook. It also warns about `.Params.title` in `partials/toc.html`
+  on both themes. Fix template warnings on the theme track, not here.
 - **`markdown-lint.yml` and `link-check.yml` on `main` are entirely commented
   out** — they do nothing. `scripts/docs_lint.py` exists but is not wired
   into any CI workflow either. Don't assume either one is actually linting

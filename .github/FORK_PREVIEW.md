@@ -14,7 +14,7 @@ artifact on every push/PR to `work`. The live GitHub Pages site at
 `work-hugo-project`, using that branch's theme and the stable `main`
 documentation. The `gh-pages` output branch belongs only to this fork.
 
-For an immediate local preview, install Hugo 0.167.0 (extended) and run:
+For an immediate local preview, install Hugo 0.172.4 (standard) and run:
 
 ```sh
 ./scripts/preview_fork.sh
