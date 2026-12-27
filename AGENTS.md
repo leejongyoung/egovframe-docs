@@ -77,18 +77,24 @@ against `eGovFramework/egovframe-docs` directly from a throwaway branch.
 ### Submitting to upstream
 
 ```sh
-scripts/open_upstream_pr.sh work main                    # content track
-scripts/open_upstream_pr.sh work-hugo-project hugo-project # theme track
+scripts/open_upstream_pr.sh work main --pr <fork-pr> --issue <fork-issue> --title "..." --body-file /path/to/body.md
+scripts/open_upstream_pr.sh work-hugo-project hugo-project --pr <fork-pr> --issue <fork-issue> --title "..."
 ```
 
-This creates a disposable `upstream-submit/<timestamp>` branch from the given
-source, **strips the fork-only tooling denylist** (see `DENYLIST` in the
-script), pushes it, and opens a PR against `eGovFramework/egovframe-docs`.
-It accepts additional `gh pr create` options such as `--title`, `--body-file`,
-and `--draft`. The source branch is left untouched. Paths that must be left out of one submission only (for example files already covered by an open upstream PR) go in the `EXTRA_DENY` environment variable, space-separated (files that exist upstream are reverted to the upstream base content, not deleted); `.specify/` and `.omp/` are always stripped. **If you add new
-fork-only files, add them to `DENYLIST` first.** Before submission, compare
-the exact proposed diff against the current upstream base and inspect the
-file list for accidental fork tooling or unrelated changes.
+Run from the fork's `work` checkout. Choose merged fork PRs in dependency
+order (repeat `--pr` to batch). Review the diff against the freshly fetched
+upstream base; the default is a preview, not a push. `EXTRA_DENY` excludes
+additional space-separated paths. Add new fork-only paths to
+`scripts/submission_policy.py`, shared with the monitor. Fork CI, submission
+tooling and assistant files are excluded; upstream's own workflows remain
+eligible. No commits from the integration branch are used as ancestors.
+
+After reviewing the exact scope and recording the issue, repeat with
+`--publish` (optionally `--draft`). Each new submission uses one clean
+commit on a fresh `upstream-submit` head. Existing heads are never updated:
+`upstream-submit/<id>` and `upstream-submit-<id>` allow parallel submissions
+without a Git ref collision. Record the upstream URL on the fork issue and
+review PRs, and comment on any later updates.
 
 **Always use this script to get the PR head branch — never open an
 upstream PR directly from `work`, `work-hugo-project`, or any other branch
@@ -115,8 +121,9 @@ includes startup failures without jobs. No run is not a passing check.
 Link upstream PRs by full URL in the relevant fork issue body so the monitor
 can link back. Keep the monitor open and manual notes outside the markers.
 Run `python3 scripts/monitor_upstream_prs.py` to preview without writing.
-Only `leejongyoung`'s open PRs must use `upstream-submit/*`; violations
-still fail the job after the report is published.
+Only `leejongyoung`'s open PRs are checked for submission branch names and
+fork-only files (including renamed paths). Violations fail the job after
+the report is published.
 
 ## Upstream rules you must not break
 
