@@ -91,11 +91,12 @@ def literal(value):
     return '`' + text.replace('##[', r'##\x5b').replace('::', r'\x3a\x3a') + '`'
 
 
-def audit(opened):
+def audit(opened, legacy_heads=()):
     # Monitor-only forks do not need to install the submission tools.
     from submission_policy import excluded, submission_branch
 
     violations = {}
+    exceptions = set()
     for pr in opened:
         if not own_pr(pr):
             continue
@@ -106,7 +107,12 @@ def audit(opened):
         if repo.casefold() != FORK.casefold():
             problems.append(f'Head 저장소 불일치: {literal(repo)} (예상: {cell(FORK)})')
         if not submission_branch(head['ref']):
-            problems.append(f'upstream-submit 브랜치 아님: {literal(head["ref"])}')
+            # Renaming an open PR's head closes it. Only the reviewed revision is exempt.
+            if (repo.casefold() == FORK.casefold()
+                    and [f'{URL}/pull/{n}', head['ref'], head['sha']] in legacy_heads):
+                exceptions.add(n)
+            else:
+                problems.append(f'upstream-submit 브랜치 아님: {literal(head["ref"])}')
 
         endpoint = f'{API}/pulls/{n}'
         forbidden = set()
@@ -124,6 +130,7 @@ def audit(opened):
             # after pagination so a push during the scan also fails closed.
             detail = gh_json(['api', endpoint])
             if detail['head']['sha'] != head['sha']:
+                exceptions.discard(n)
                 problems.append('검사 중 Head 변경')
             expected = detail['changed_files']
             if len(names) != expected or expected > 3000:
@@ -133,7 +140,7 @@ def audit(opened):
         problems.extend(f'제외 경로: {literal(path)}' for path in sorted(forbidden))
         if problems:
             violations[n] = problems
-    return violations
+    return violations, exceptions
 
 
 def audit_cell(problems):
@@ -145,13 +152,15 @@ def audit_cell(problems):
     return '<br>**제출 정책 위반**<br>' + '<br>'.join(shown)
 
 
-def report(opened, closed, issues, results, violations=None):
+def report(opened, closed, issues, results, violations=None, exceptions=()):
     references = defaultdict(set)
     for issue in issues:
         for number in PR_URL_RE.findall(issue['body'] or ''):
             references[int(number)].add(issue['number'])
 
     warning = f' · 제출 정책 위반 PR {len(violations)}건' if violations else ''
+    if exceptions:
+        warning += f' · 기존 제출 브랜치명 예외 {len(exceptions)}건'
     lines = [f'### 열린 PR {len(opened)}건{warning}', '',
              'PR | 작성자 | 대상 | Head | 현재 커밋의 PR Actions | 포크 이슈 본문 언급',
              '--- | --- | --- | --- | --- | ---']
@@ -161,6 +170,8 @@ def report(opened, closed, issues, results, violations=None):
         draft = '초안 · ' if pr['draft'] else ''
         refs = ', '.join(f'#{i}' for i in sorted(references[n])) or '—'
         alert = audit_cell(violations[n]) if violations and n in violations else ''
+        if n in exceptions:
+            alert += f'<br>기존 제출 브랜치명 예외: {literal(pr["head"]["ref"])}'
         lines.append(f"[{n}]({URL}/pull/{n}) {draft}{cell(pr['title'])} | "
                      f"{'**내 PR**' if own_pr(pr) else cell(author)} | {cell(pr['base']['ref'])} | "
                      f"`{pr['head']['sha'][:7]}`{alert} | {results[n]} | {refs}")
@@ -246,17 +257,23 @@ def publish(summary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--publish', action='store_true')
-    parser.add_argument('--monitor-only', action='store_true',
-                        help='skip submission branch and changed-file checks on this fork')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--monitor-only', action='store_true',
+                      help='skip submission branch and changed-file checks on this fork')
+    mode.add_argument('--legacy-head', nargs=3, action='append', default=[],
+                      metavar=('PR_URL', 'BRANCH', 'FULL_SHA'),
+                      help='report a reviewed open PR as a branch-name exception at this exact revision')
     args = parser.parse_args()
     opened = [pr for page in pages(f'{API}/pulls?state=open&per_page=100') for pr in page]
-    bad = {} if args.monitor_only else audit(opened)
+    bad, exceptions = ({}, set()) if args.monitor_only else audit(opened, args.legacy_head)
+    for number in sorted(exceptions):
+        print(f'PR {number} 기존 제출 브랜치명 예외: {URL}/pull/{number}')
     for number, problems in bad.items():
         for problem in problems:
             print(f'PR {number} 제출 정책 위반: {problem}')
     closed = gh_json(['api', f'{API}/pulls?state=closed&sort=updated&direction=desc&per_page=10'])
     results = action_results(opened)
-    summary = report(opened, closed, work_issues(), results, bad)
+    summary = report(opened, closed, work_issues(), results, bad, exceptions)
     if args.publish:
         publish(summary)
     else:
