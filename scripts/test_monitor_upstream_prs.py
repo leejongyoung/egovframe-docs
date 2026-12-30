@@ -50,9 +50,48 @@ class MonitorTest(unittest.TestCase):
             with self.subTest(branch=branch, repo=repo), \
                     patch('monitor_upstream_prs.pages', return_value=[[{'filename': 'doc.md'}]]) as files, \
                     patch('monitor_upstream_prs.gh_json', return_value=dict(pr, changed_files=1)):
-                problems = audit([pr, other])
+                problems, _ = audit([pr, other])
                 self.assertEqual([] if valid else [12], list(problems))
                 files.assert_called_once_with(f'{API}/pulls/12/files?per_page=100')
+
+    def test_legacy_head_requires_exact_pr_fork_branch_and_revision(self):
+        sha = 'a' * 40
+        head = dict(self.pr['head'], ref='fix/topic', sha=sha)
+        accepted = [[f'{URL}/pull/12', 'fix/topic', sha]]
+        for number, change in [(13, {}), (12, {'ref': 'fix/other'}), (12, {'sha': 'b' * 40}),
+                               (12, {'repo': {'full_name': 'other/fork'}})]:
+            pr = dict(self.pr, number=number, head=dict(head, **change))
+            with self.subTest(number=number, change=change), \
+                    patch('monitor_upstream_prs.pages', return_value=[[dict(filename='doc.md')]]), \
+                    patch('monitor_upstream_prs.gh_json', return_value=dict(pr, changed_files=1)):
+                problems, exceptions = audit([pr], accepted)
+                self.assertIn('upstream-submit', ' '.join(problems[number]))
+                self.assertFalse(exceptions)
+
+    def test_legacy_head_is_visible_and_does_not_exempt_renames(self):
+        sha = 'a' * 40
+        pr = dict(self.pr, head=dict(self.pr['head'], ref='fix/topic', sha=sha))
+        args = ['monitor', '--publish', '--legacy-head', f'{URL}/pull/12', 'fix/topic', sha]
+        for previous in [None, 'AGENTS.md']:
+            change = dict(filename='doc.md')
+            if previous:
+                change.update(status='renamed', previous_filename=previous)
+            with self.subTest(previous=previous), patch('sys.argv', args), redirect_stdout(StringIO()), \
+                    patch('monitor_upstream_prs.pages', side_effect=[[[pr]], [[change]]]), \
+                    patch('monitor_upstream_prs.gh_json', side_effect=[dict(pr, changed_files=1), []]), \
+                    patch('monitor_upstream_prs.action_results', return_value={12: '기록 없음'}), \
+                    patch('monitor_upstream_prs.work_issues', return_value=[]), \
+                    patch('monitor_upstream_prs.publish') as board:
+                if previous:
+                    with self.assertRaises(SystemExit) as error:
+                        main()
+                    self.assertEqual(1, error.exception.code)
+                    self.assertIn('AGENTS.md', board.call_args.args[0])
+                else:
+                    main()
+                    self.assertNotIn('제출 정책 위반', board.call_args.args[0])
+                self.assertIn('기존 제출 브랜치명 예외 1건', board.call_args.args[0])
+                self.assertIn('fix/topic', board.call_args.args[0])
 
     def test_renamed_and_new_forbidden_paths_reach_board_and_log_before_failure(self):
         path = '.omp/`|\\n\n::error::##[error]' + END
@@ -82,9 +121,11 @@ class MonitorTest(unittest.TestCase):
             with self.subTest(detail=detail), \
                     patch('monitor_upstream_prs.pages', return_value=[[dict(filename='doc.md')]]), \
                     patch('monitor_upstream_prs.gh_json', return_value=detail):
-                self.assertIn(12, audit([self.pr]))
+                problems, _ = audit([self.pr])
+                self.assertIn(12, problems)
         with patch('monitor_upstream_prs.pages', side_effect=subprocess.CalledProcessError(1, 'gh')):
-            self.assertIn(12, audit([self.pr]))
+            problems, _ = audit([self.pr])
+            self.assertIn(12, problems)
 
     def test_monitor_only_skips_audit_but_still_publishes(self):
         pr = dict(self.pr, head=dict(self.pr['head'], ref='work'))
@@ -101,7 +142,7 @@ class MonitorTest(unittest.TestCase):
         paths = [dict(filename=f'.omp/{i}' + '나' * 500) for i in range(100)]
         with patch('monitor_upstream_prs.pages', return_value=[paths]), \
                 patch('monitor_upstream_prs.gh_json', return_value=dict(self.pr, changed_files=100)):
-            problems = audit([self.pr])
+            problems, _ = audit([self.pr])
         summary = report([self.pr], [], [], {12: '기록 없음'}, problems)
         self.assertIn('총 100건', summary)
         self.assertLess(len(summary.encode()), 52000)
